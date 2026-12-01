@@ -117,9 +117,10 @@ jobs:
         if: env.HAS_CHANGES == 'true' && hashFiles('delta/force-app/**') != ''
         run: |
           sf code-analyzer run \
+            --config-file code-analyzer.yml \
             --workspace delta/force-app \
             --target delta/force-app \
-            --rule-selector Recommended \
+            --rule-selector "Recommended,company-standard" \
             --severity-threshold 2 \
             --view table \
             --output-file code-analyzer-results.html \
