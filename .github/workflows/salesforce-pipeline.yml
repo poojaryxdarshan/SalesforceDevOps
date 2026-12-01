@@ -212,8 +212,10 @@ jobs:
 
       - name: Authenticate to ${{ env.ENV_NAME }}
         run: |
-          printf '%s' "$AUTH_URL" | sf org login sfdx-url \
-            --sfdx-url-stdin --alias target-org --set-default
+          echo "${{ env.AUTH_URL }}" | sf org login sfdx-url \
+            --alias target-org \
+            --set-default \
+            --sfdx-url-stdin
 
       - name: Generate package of changes
         env:
