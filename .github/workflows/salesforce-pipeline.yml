@@ -1,142 +1,268 @@
 # ================================================================
-# Salesforce Delta Deployment Pipeline
+# Salesforce CI/CD Pipeline
 #
 # FLOW:
-# 1. Developer creates PR  → Validation runs automatically
-# 2. Validation passes     → Reviewer approves PR manually  
-# 3. PR merged             → Actual deployment runs
+# 1. Developer opens PR  -> "Validate Deployment" runs (code analysis + validation)
+# 2. Reviewer approves   -> PR is merged
+# 3. Merge = push        -> "Deploy to Salesforce" runs
 #
-# BRANCH → ORG MAPPING:
-# dev         → Dev Sandbox      (NoTestRun)
-# full        → Full Sandbox     (RunLocalTests)
-# prodprep    → ProdPrep Sandbox (RunLocalTests)
-# production  → Production       (RunAllTestsInOrg)
+# BRANCH -> ORG MAPPING:
+# dev         -> Dev Sandbox       (NoTestRun)
+# full        -> Full Sandbox      (RunLocalTests)
+# prodprep    -> ProdPrep Sandbox  (RunLocalTests)
+# production  -> Production        (RunAllTestsInOrg)
 # ================================================================
 
-name: Salesforce Delta Pipeline
+name: Salesforce CI/CD Pipeline
+
 on:
   push:
-    branches:
-      - dev
-      - full
-      - prodprep
-      - production
-      - 'SF-*'
+    branches: [dev, full, prodprep, production]
   pull_request:
-    branches:
-      - dev
-      - full
-      - prodprep
-      - production
+    branches: [dev, full, prodprep, production]
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
-  deploy:
+  # ==============================================================
+  # VALIDATE (pull requests only)
+  # ==============================================================
+  validate:
+    name: Validate Deployment
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+    # A newer push to the same PR cancels the older validation
+    concurrency:
+      group: sf-validate-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    env:
+      TARGET_BRANCH: ${{ github.base_ref }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-        
-      - name: Install Salesforce CLI
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Salesforce CLI and Plugins
         run: |
           npm install -g @salesforce/cli@latest
+          echo y | sf plugins install sfdx-git-delta
+          sf plugins install @salesforce/plugin-code-analyzer
           sf --version
-          
-      - name: Install sfdx-git-delta
-        run: echo y | sf plugins install sfdx-git-delta
 
-      - name: Set Environment Variables by Branch
+      - name: Select Environment by Branch
+        env:
+          SF_AUTH_URL_DEV: ${{ secrets.SF_AUTH_URL_DEV }}
+          SF_AUTH_URL_FULL: ${{ secrets.SF_AUTH_URL_FULL }}
+          SF_AUTH_URL_PRODPREP: ${{ secrets.SF_AUTH_URL_PRODPREP }}
+          SF_AUTH_URL_PRODUCTION: ${{ secrets.SF_AUTH_URL_PRODUCTION }}
         run: |
-          if [ "${{ github.ref_name }}" == "dev" ] || \
-             [ "${{ github.base_ref }}" == "dev" ]; then
-            echo "AUTH_URL=${{ secrets.SF_AUTH_URL_DEV }}" >> $GITHUB_ENV
-            echo "TEST_LEVEL=NoTestRun" >> $GITHUB_ENV
-            echo "ENV_NAME=Dev Sandbox" >> $GITHUB_ENV
+          case "$TARGET_BRANCH" in
+            dev)        AUTH="$SF_AUTH_URL_DEV";        LEVEL=NoTestRun;        NAME="Dev Sandbox" ;;
+            full)       AUTH="$SF_AUTH_URL_FULL";       LEVEL=RunLocalTests;    NAME="Full Sandbox" ;;
+            prodprep)   AUTH="$SF_AUTH_URL_PRODPREP";   LEVEL=RunLocalTests;    NAME="ProdPrep Sandbox" ;;
+            production) AUTH="$SF_AUTH_URL_PRODUCTION"; LEVEL=RunAllTestsInOrg; NAME="Production" ;;
+            *) echo "::error::No environment mapped for branch '$TARGET_BRANCH'"; exit 1 ;;
+          esac
+          [ -n "$AUTH" ] || { echo "::error::Auth secret for $NAME is empty"; exit 1; }
+          echo "::add-mask::$AUTH"
+          {
+            echo "AUTH_URL=$AUTH"
+            echo "TEST_LEVEL=$LEVEL"
+            echo "ENV_NAME=$NAME"
+          } >> "$GITHUB_ENV"
 
-          elif [ "${{ github.ref_name }}" == "full" ] || \
-               [ "${{ github.base_ref }}" == "full" ]; then
-            echo "AUTH_URL=${{ secrets.SF_AUTH_URL_FULL }}" >> $GITHUB_ENV
-            echo "TEST_LEVEL=RunLocalTests" >> $GITHUB_ENV
-            echo "ENV_NAME=Full Sandbox" >> $GITHUB_ENV
-
-          elif [ "${{ github.ref_name }}" == "prodprep" ] || \
-               [ "${{ github.base_ref }}" == "prodprep" ]; then
-            echo "AUTH_URL=${{ secrets.SF_AUTH_URL_PRODPREP }}" >> $GITHUB_ENV
-            echo "TEST_LEVEL=RunLocalTests" >> $GITHUB_ENV
-            echo "ENV_NAME=ProdPrep Sandbox" >> $GITHUB_ENV
-
-          elif [ "${{ github.ref_name }}" == "production" ] || \
-               [ "${{ github.base_ref }}" == "production" ]; then
-            echo "AUTH_URL=${{ secrets.SF_AUTH_URL_PRODUCTION }}" >> $GITHUB_ENV
-            echo "TEST_LEVEL=RunAllTestsInOrg" >> $GITHUB_ENV
-            echo "ENV_NAME=Production" >> $GITHUB_ENV
-          fi
-
-      - name: Authenticate to Salesforce (${{ env.ENV_NAME }})
+      - name: Authenticate to ${{ env.ENV_NAME }}
         run: |
           echo "${{ env.AUTH_URL }}" | sf org login sfdx-url \
             --alias target-org \
             --set-default \
             --sfdx-url-stdin
 
-      - name: Generate Delta Package
+      - name: Generate package of changes
         run: |
           mkdir -p delta
           sf sgd source delta \
-            --to HEAD \
-            --from HEAD~1 \
-            --output-dir delta \
-            --source-dir force-app \
-            --generate-delta
-          echo "====== Delta Components for ${{ env.ENV_NAME }} ======"
+            --from "origin/$TARGET_BRANCH" --to HEAD \
+            --source-dir force-app --output-dir delta --generate-delta
+          echo "====== Changes for $ENV_NAME ======"
           cat delta/package/package.xml
 
-      - name: Validate Delta (${{ env.ENV_NAME }})
-        if: github.event_name == 'pull_request'
-        run: |
           if grep -q '<members>' delta/package/package.xml; then
-            VALIDATE_TEST_LEVEL=${{ env.TEST_LEVEL }}
-            if [ "$VALIDATE_TEST_LEVEL" == "NoTestRun" ]; then
-              VALIDATE_TEST_LEVEL="RunLocalTests"
-            fi
-            sf project deploy validate \
-              --manifest delta/package/package.xml \
-              --target-org target-org \
-              --test-level $VALIDATE_TEST_LEVEL \
-              --wait 60
+            echo "HAS_CHANGES=true" >> "$GITHUB_ENV"
           else
-            echo "No Salesforce metadata changes found. Skipping validation."
+            echo "HAS_CHANGES=false" >> "$GITHUB_ENV"
           fi
-
-      - name: Deploy Delta to ${{ env.ENV_NAME }}
-        if: github.event_name == 'push'
-        run: |
-          if grep -q '<members>' delta/package/package.xml; then
-            sf project deploy start \
-              --manifest delta/package/package.xml \
-              --target-org target-org \
-              --test-level ${{ env.TEST_LEVEL }} \
-              --wait 60
-          else
-            echo "No Salesforce metadata changes found. Skipping deployment."
-          fi
-
-      - name: Deploy Destructive Changes
-        if: github.event_name == 'push'
-        run: |
-          if [ -f "delta/destructiveChanges/destructiveChanges.xml" ] && \
+          if [ -f delta/destructiveChanges/destructiveChanges.xml ] && \
              grep -q '<types>' delta/destructiveChanges/destructiveChanges.xml; then
-            sf project deploy start \
-              --manifest delta/destructiveChanges/package.xml \
-              --post-destructive-changes delta/destructiveChanges/destructiveChanges.xml \
-              --target-org target-org \
-              --test-level NoTestRun \
-              --wait 30
+            echo "HAS_DESTRUCTIVE=true" >> "$GITHUB_ENV"
           else
-            echo "No destructive changes found. Skipping."
+            echo "HAS_DESTRUCTIVE=false" >> "$GITHUB_ENV"
           fi
+
+      - name: Run Salesforce Code Analyzer
+        if: env.HAS_CHANGES == 'true' && hashFiles('delta/force-app/**') != ''
+        run: |
+          sf code-analyzer run \
+            --workspace delta/force-app \
+            --target delta/force-app \
+            --rule-selector Recommended \
+            --severity-threshold 2 \
+            --view table \
+            --output-file code-analyzer-results.html \
+            --output-file code-analyzer-results.json
+
+      - name: Upload Code Analyzer report
+        if: always() && hashFiles('code-analyzer-results.html') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: code-analyzer-report
+          path: |
+            code-analyzer-results.html
+            code-analyzer-results.json
+
+      - name: Validate deployment against ${{ env.ENV_NAME }}
+        if: env.HAS_CHANGES == 'true'
+        run: |
+          LEVEL="$TEST_LEVEL"
+          [ "$LEVEL" = "NoTestRun" ] && LEVEL="RunLocalTests"
+          sf project deploy validate \
+            --manifest delta/package/package.xml \
+            --target-org target-org \
+            --test-level "$LEVEL" \
+            --wait 60
+
+      - name: Validate destructive changes (dry run)
+        if: env.HAS_DESTRUCTIVE == 'true'
+        run: |
+          sf project deploy start --dry-run \
+            --manifest delta/destructiveChanges/package.xml \
+            --post-destructive-changes delta/destructiveChanges/destructiveChanges.xml \
+            --target-org target-org --test-level NoTestRun --wait 30
+
+      - name: Nothing to validate
+        if: env.HAS_CHANGES == 'false' && env.HAS_DESTRUCTIVE == 'false'
+        run: echo "No Salesforce metadata changes found. Skipping validation."
+
+  # ==============================================================
+  # DEPLOY (push to dev / full / prodprep / production)
+  # ==============================================================
+  deploy:
+    name: Deploy to Salesforce
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    # Deployments to the same branch queue up and are never cancelled midway
+    concurrency:
+      group: sf-deploy-${{ github.ref_name }}
+      cancel-in-progress: false
+    env:
+      TARGET_BRANCH: ${{ github.ref_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+
+      - name: Install Salesforce CLI and Plugins
+        run: |
+          npm install -g @salesforce/cli@latest
+          echo y | sf plugins install sfdx-git-delta
+          sf --version
+
+      - name: Select environment by branch
+        env:
+          SF_AUTH_URL_DEV: ${{ secrets.SF_AUTH_URL_DEV }}
+          SF_AUTH_URL_FULL: ${{ secrets.SF_AUTH_URL_FULL }}
+          SF_AUTH_URL_PRODPREP: ${{ secrets.SF_AUTH_URL_PRODPREP }}
+          SF_AUTH_URL_PRODUCTION: ${{ secrets.SF_AUTH_URL_PRODUCTION }}
+        run: |
+          case "$TARGET_BRANCH" in
+            dev)        AUTH="$SF_AUTH_URL_DEV";        LEVEL=NoTestRun;        NAME="Dev Sandbox" ;;
+            full)       AUTH="$SF_AUTH_URL_FULL";       LEVEL=RunLocalTests;    NAME="Full Sandbox" ;;
+            prodprep)   AUTH="$SF_AUTH_URL_PRODPREP";   LEVEL=RunLocalTests;    NAME="ProdPrep Sandbox" ;;
+            production) AUTH="$SF_AUTH_URL_PRODUCTION"; LEVEL=RunAllTestsInOrg; NAME="Production" ;;
+            *) echo "::error::No environment mapped for branch '$TARGET_BRANCH'"; exit 1 ;;
+          esac
+          [ -n "$AUTH" ] || { echo "::error::Auth secret for $NAME is empty"; exit 1; }
+          echo "::add-mask::$AUTH"
+          {
+            echo "AUTH_URL=$AUTH"
+            echo "TEST_LEVEL=$LEVEL"
+            echo "ENV_NAME=$NAME"
+          } >> "$GITHUB_ENV"
+
+      - name: Authenticate to ${{ env.ENV_NAME }}
+        run: |
+          echo "${{ env.AUTH_URL }}" | sf org login sfdx-url \
+            --alias target-org \
+            --set-default \
+            --sfdx-url-stdin
+
+      - name: Generate package of changes
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            FROM="HEAD~1"
+          else
+            FROM="$BEFORE_SHA"
+          fi
+          echo "Comparing $FROM -> HEAD"
+          mkdir -p delta
+          sf sgd source delta \
+            --from "$FROM" --to HEAD \
+            --source-dir force-app --output-dir delta --generate-delta
+          echo "====== Changes for $ENV_NAME ======"
+          cat delta/package/package.xml
+
+          if grep -q '<members>' delta/package/package.xml; then
+            echo "HAS_CHANGES=true" >> "$GITHUB_ENV"
+          else
+            echo "HAS_CHANGES=false" >> "$GITHUB_ENV"
+          fi
+          if [ -f delta/destructiveChanges/destructiveChanges.xml ] && \
+             grep -q '<types>' delta/destructiveChanges/destructiveChanges.xml; then
+            echo "HAS_DESTRUCTIVE=true" >> "$GITHUB_ENV"
+          else
+            echo "HAS_DESTRUCTIVE=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Deploy to ${{ env.ENV_NAME }}
+        if: env.HAS_CHANGES == 'true'
+        run: |
+          sf project deploy start \
+            --manifest delta/package/package.xml \
+            --target-org target-org \
+            --test-level "$TEST_LEVEL" \
+            --wait 60
+
+      - name: Deploy destructive changes
+        if: env.HAS_DESTRUCTIVE == 'true'
+        run: |
+          sf project deploy start \
+            --manifest delta/destructiveChanges/package.xml \
+            --post-destructive-changes delta/destructiveChanges/destructiveChanges.xml \
+            --target-org target-org --test-level NoTestRun --wait 30
+
+      - name: Nothing to deploy
+        if: env.HAS_CHANGES == 'false' && env.HAS_DESTRUCTIVE == 'false'
+        run: echo "No Salesforce metadata changes found. Skipping deployment."
