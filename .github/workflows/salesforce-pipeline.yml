@@ -13,7 +13,7 @@
 # production  -> Production        (RunAllTestsInOrg)
 # ================================================================
 
-name: Salesforce CI/CD
+name: Salesforce CI/CD Pipeline
 
 on:
   push:
@@ -50,20 +50,20 @@ jobs:
         with:
           node-version: 26
 
-      - name: Setup Java (required by Code Analyzer PMD/CPD engines)
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
 
-      - name: Install Salesforce CLI and plugins
+      - name: Install Salesforce CLI and Plugins
         run: |
           npm install -g @salesforce/cli@latest
           echo y | sf plugins install sfdx-git-delta
           sf plugins install @salesforce/plugin-code-analyzer
           sf --version
 
-      - name: Select environment by branch
+      - name: Select Environment by Branch
         env:
           SF_AUTH_URL_DEV: ${{ secrets.SF_AUTH_URL_DEV }}
           SF_AUTH_URL_FULL: ${{ secrets.SF_AUTH_URL_FULL }}
@@ -87,8 +87,10 @@ jobs:
 
       - name: Authenticate to ${{ env.ENV_NAME }}
         run: |
-          printf '%s' "$AUTH_URL" | sf org login sfdx-url \
-            --sfdx-url-stdin --alias target-org --set-default
+          echo "${{ env.AUTH_URL }}" | sf org login sfdx-url \
+            --alias target-org \
+            --set-default \
+            --sfdx-url-stdin
 
       - name: Generate package of changes
         run: |
@@ -180,7 +182,7 @@ jobs:
         with:
           node-version: 26
 
-      - name: Install Salesforce CLI and plugins
+      - name: Install Salesforce CLI and Plugins
         run: |
           npm install -g @salesforce/cli@latest
           echo y | sf plugins install sfdx-git-delta
