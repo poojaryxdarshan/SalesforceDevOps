@@ -1,0 +1,151 @@
+# Recommended company Apex policy for Salesforce Code Analyzer.
+# Save as code-analyzer.yml beside sfdx-project.json at repository root.
+# These severities are a suggested company policy, not PMD defaults.
+# Run with --rule-selector "Recommended,company-standard" --severity-threshold 2.
+# Recommended retains additional default checks, including other engines.
+# Tags override existing tags; Recommended is explicitly retained here.
+# Confirm rule availability with the installed Salesforce Code Analyzer plugin.
+# Review justified exceptions individually; do not disable whole security categories.
+# Static analysis supplements the pipeline Apex tests and coverage checks.
+
+rules:
+  pmd:
+    # Security: critical/high findings fail CI
+    # Check permission enforcement around SOQL, SOSL, and DML.
+    ApexCRUDViolation:
+      severity: 1
+      tags: [Recommended, Apex, Security, company-standard]
+
+    # Detect potentially unsafe dynamic SOQL.
+    ApexSOQLInjection:
+      severity: 1
+      tags: [Recommended, Apex, Security, company-standard]
+
+    # Detect insecure cryptographic initialization patterns.
+    ApexBadCrypto:
+      severity: 1
+      tags: [Recommended, Apex, Security, company-standard]
+
+    # Check explicit sharing declarations in classes using DML.
+    ApexSharingViolations:
+      severity: 2
+      tags: [Recommended, Apex, Security, company-standard]
+
+    # Flag HTTP endpoints that should use HTTPS.
+    ApexInsecureEndpoint:
+      severity: 2
+      tags: [Recommended, Apex, Security, company-standard]
+
+    # Flag hardcoded credentials in callout requests.
+    ApexSuggestUsingNamedCred:
+      severity: 2
+      tags: [Recommended, Apex, Security, company-standard]
+
+    # Flag the risky APIs and patterns recognized by this PMD rule.
+    ApexDangerousMethods:
+      severity: 2
+      tags: [Recommended, Apex, Security, company-standard]
+
+    # Flag potentially unsafe user-controlled redirects.
+    ApexOpenRedirect:
+      severity: 2
+      tags: [Recommended, Apex, Security, company-standard]
+
+    # Flag potential XSS from URL parameters.
+    ApexXSSFromURLParam:
+      severity: 2
+      tags: [Recommended, Apex, Security, company-standard]
+
+    # Flag addError calls that disable escaping.
+    ApexXSSFromEscapeFalse:
+      severity: 2
+      tags: [Recommended, Apex, Security, company-standard]
+
+    # Flag DML in constructors and initializers.
+    ApexCSRF:
+      severity: 2
+      tags: [Recommended, Apex, Security, company-standard]
+
+    # Scalability, portability, and error handling: high findings fail CI
+    # Flag SOQL, DML, and other governor-limited operations in loops.
+    OperationWithLimitsInLoop:
+      severity: 2
+      tags: [Recommended, Apex, Performance, company-standard]
+
+    # Keep Salesforce record IDs out of Apex source.
+    AvoidHardcodingId:
+      severity: 2
+      tags: [Recommended, Apex, ErrorProne, company-standard]
+
+    # Flag empty exception handlers.
+    EmptyCatchBlock:
+      severity: 2
+      tags: [Recommended, Apex, ErrorProne, company-standard]
+
+    # Delegate business logic to trigger handler classes.
+    AvoidLogicInTrigger:
+      severity: 2
+      tags: [Recommended, Apex, BestPractices, company-standard]
+
+    # Test quality: high findings fail CI
+    # Flag missing assertions; custom assertion helpers may need PMD configuration.
+    ApexUnitTestClassShouldHaveAsserts:
+      severity: 2
+      tags: [Recommended, Apex, BestPractices, company-standard]
+
+    # Flag tests coupled to org data; review legitimate ConnectApi exceptions.
+    ApexUnitTestShouldNotUseSeeAllDataTrue:
+      severity: 2
+      tags: [Recommended, Apex, BestPractices, company-standard]
+
+    # Performance and maintainability: moderate findings are reported
+    # Flag repeated high-cost operations for review.
+    OperationWithHighCostInLoop:
+      severity: 3
+      tags: [Recommended, Apex, Performance, company-standard]
+
+    # Report complex methods and classes.
+    CyclomaticComplexity:
+      severity: 3
+      tags: [Recommended, Apex, Design, company-standard]
+
+    # Report deeply nested conditions.
+    AvoidDeeplyNestedIfStmts:
+      severity: 3
+      tags: [Recommended, Apex, Design, company-standard]
+
+    # Report long method signatures.
+    ExcessiveParameterList:
+      severity: 3
+      tags: [Recommended, Apex, Design, company-standard]
+
+    # Report unused local variables.
+    UnusedLocalVariable:
+      severity: 3
+      tags: [Recommended, Apex, BestPractices, company-standard]
+
+    # Encourage useful assertion failure messages.
+    ApexAssertionsShouldIncludeMessage:
+      severity: 3
+      tags: [Recommended, Apex, BestPractices, company-standard]
+
+    # Encourage explicit debug logging levels.
+    DebugsShouldUseLoggingLevel:
+      severity: 3
+      tags: [Recommended, Apex, BestPractices, company-standard]
+
+    # Style and documentation: low findings are reported
+    # Report class naming convention violations.
+    ClassNamingConventions:
+      severity: 4
+      tags: [Recommended, Apex, CodeStyle, company-standard]
+
+    # Report method naming convention violations.
+    MethodNamingConventions:
+      severity: 4
+      tags: [Recommended, Apex, CodeStyle, company-standard]
+
+    # Report missing or incomplete API documentation.
+    ApexDoc:
+      severity: 4
+      tags: [Recommended, Apex, Documentation, company-standard]
